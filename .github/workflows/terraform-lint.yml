@@ -1,0 +1,62 @@
+name: terraform-lint
+
+# Static checks of the Terraform code, no AWS access: tflint (mistakes `terraform validate`
+# misses) and trivy config (security misconfigurations). Separate from terraform-plan, which
+# needs an AWS role; this workflow can only read the repo.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "live/**"
+      - "modules/**"
+      - ".tflint.hcl"
+      - ".trivyignore.yaml"
+      - ".github/workflows/terraform-lint.yml"
+  push:
+    branches: [main]
+    paths:
+      - "live/**"
+      - "modules/**"
+      - ".tflint.hcl"
+      - ".trivyignore.yaml"
+      - ".github/workflows/terraform-lint.yml"
+
+permissions:
+  contents: read
+
+env:
+  # Tool images pinned by version AND digest: a re-pushed or hijacked tag cannot swap in a
+  # different tool (same practice as eks-platform-app; Trivy is the same image as there).
+  TFLINT_IMAGE: ghcr.io/terraform-linters/tflint:v0.66.0@sha256:65b9944a9274c4989492c1d79998c2801664bf8a55fddb4bd3a9e6d73a006ddc
+  TRIVY_IMAGE: aquasec/trivy:0.75.0@sha256:af6acf9a6b85dfe389a1941505c0ce9efef52a4719635e1a962f022a3d855daa
+
+jobs:
+  tflint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      # --init downloads the AWS ruleset pinned in .tflint.hcl (the token avoids GitHub's
+      # anonymous API rate limit). --recursive lints every layer and module directory.
+      - name: tflint
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          docker run --rm -v "$PWD:/repo" -w /repo -e GITHUB_TOKEN --entrypoint sh "$TFLINT_IMAGE" -c '
+            set -e
+            tflint --init --config /repo/.tflint.hcl
+            tflint --recursive --config /repo/.tflint.hcl --format compact
+          '
+
+  trivy:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      # Every severity is checked. Accepted findings are listed, with their reason, in
+      # .trivyignore.yaml; anything else fails the PR. Community modules are downloaded and
+      # checked with our inputs.
+      - name: trivy config
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo "$TRIVY_IMAGE" config \
+            --exit-code 1 --ignorefile .trivyignore.yaml .

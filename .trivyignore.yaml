@@ -1,0 +1,94 @@
+# Accepted Trivy misconfiguration findings: the risk register for `trivy config`
+# (.github/workflows/terraform-lint.yml). Every entry is a decision, not a silenced alarm:
+# it names the finding, the files it may appear in, and why we accept it (with the ADR).
+# Any finding NOT listed here fails the PR: fix it, or add it here with its reason in review.
+#
+# Paths are the files Trivy reports. Findings inside community modules are reported against
+# the module's own file (e.g. terraform-aws-modules/eks/aws/main.tf), evaluated with OUR inputs.
+# IDs: https://avd.aquasec.com/misconfig/ (AWS-0040 = avd.aquasec.com/misconfig/aws-0040).
+misconfigurations:
+  # --- EKS (modules/eks_cluster → terraform-aws-modules/eks) ---
+  - id: AWS-0040 # public API endpoint enabled
+    paths: ["terraform-aws-modules/eks/aws/main.tf"]
+    statement: >-
+      ADR 0017: public + private endpoint, IAM-authenticated and RBAC-authorised. GitHub-hosted
+      runners use changing IPs, so infra CI needs it. Planned: private only + WireGuard.
+  - id: AWS-0041 # public endpoint open to 0.0.0.0/0
+    paths: ["terraform-aws-modules/eks/aws/main.tf"]
+    statement: >-
+      ADR 0017: same reason as AWS-0040; a CIDR allow-list would lock out GitHub-hosted runners.
+  - id: AWS-0039 # Kubernetes Secrets not encrypted with a customer KMS key
+    paths: ["terraform-aws-modules/eks/aws/main.tf"]
+    statement: >-
+      ADR 0020: EKS default envelope encryption (AWS-owned key). A customer key per daily
+      cluster would leave a pending-deletion KMS key behind every night.
+  - id: AWS-0038 # control-plane logs off
+    paths: ["terraform-aws-modules/eks/aws/main.tf"]
+    statement: >-
+      ADR 0015 / 0020: off on normal days for cost; audit + authenticator on drill days
+      (control_plane_log_types), 1-day retention.
+
+  # --- Security groups: unrestricted egress ---
+  - id: AWS-0104 # egress to 0.0.0.0/0
+    paths:
+      - "RaJiska/fck-nat/aws/main.tf"
+      - "terraform-aws-modules/eks/aws/node_groups.tf"
+    statement: >-
+      ADR 0004: the NAT instance exists to reach the internet, and nodes pull images and call
+      AWS APIs through it. Ingress stays restricted; egress filtering would need a proxy
+      or Network Firewall (not worth the cost for this lab).
+
+  # --- VPC ---
+  - id: AWS-0178 # no VPC flow logs
+    paths: ["terraform-aws-modules/vpc/aws/main.tf"]
+    statement: >-
+      Cost (CloudWatch ingestion) for a daily VPC with no one reviewing the logs. Not in an
+      ADR yet; enable on drill days if network forensics are part of the drill.
+
+  # --- RDS (live/04_data) ---
+  - id: AWS-0077 # backup retention only 1 day
+    paths: ["live/04_data/rds.tf"]
+    statement: >-
+      See rds.tf: 1 day of automated backups for point-in-time restore during the day; the
+      nightly dated snapshots (destroy workflow) are the long-lived copies.
+  - id: AWS-0177 # deletion protection off
+    paths: ["live/04_data/rds.tf"]
+    statement: >-
+      ADR 0016 / rds.tf: destroyed every night by design, after the destroy workflow's dated
+      snapshot.
+  - id: AWS-0176 # IAM database authentication off
+    paths: ["live/04_data/rds.tf"]
+    statement: >-
+      ADR 0010: the app gets its DB credentials through External Secrets; the planned upgrade
+      is Vault dynamic Postgres users, not IAM auth.
+  - id: AWS-0133 # Performance Insights off
+    paths: ["live/04_data/rds.tf"]
+    statement: >-
+      Low: a dev-budget instance rebuilt daily; CloudWatch RDS metrics are enough here.
+
+  # --- Secrets Manager / S3 ---
+  - id: AWS-0098 # secrets encrypted with the AWS-managed key, not a customer key
+    paths:
+      - "live/00_bootstrap/secrets.tf"
+      - "live/04_data/secret.tf"
+    statement: >-
+      Low: aws/secretsmanager still encrypts at rest; a customer key adds cost and only matters
+      for cross-account access or custom key policies, which we do not use.
+  - id: AWS-0089 # no S3 server access logging
+    paths: ["modules/s3_bucket_secure/main.tf"]
+    statement: >-
+      Low: would need a separate log bucket. Access is private, TLS-only, IAM-controlled.
+  - id: AWS-0090 # versioning off (the Loki bucket only; tfstate has it on)
+    paths: ["modules/s3_bucket_secure/main.tf"]
+    statement: >-
+      live/00_bootstrap/main.tf: versioning_enabled = false on the Loki bucket on purpose (Loki
+      rewrites and deletes its own objects; they expire by lifecycle). tfstate keeps versioning on.
+
+  # --- To fix: expires, so CI fails again until it is done ---
+  - id: AWS-0095 # SNS alerts topic not encrypted
+    paths: ["live/00_bootstrap/alerts.tf"]
+    expired_at: 2027-01-31
+    statement: >-
+      TODO: set kms_master_key_id = "alias/aws/sns" on aws_sns_topic.alerts (free; the
+      publisher, Alertmanager, is an IAM principal in this account, so the AWS-managed key
+      works). Kept out of the CI PR because it changes live 00_bootstrap.
