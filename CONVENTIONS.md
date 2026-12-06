@@ -28,8 +28,8 @@ eks-platform-infra/
 │   └── 05_vault/               daily
 ├── scripts/                    leftover-check.sh: same checks in the nightly destroy and on the laptop
 ├── .github/workflows/          plan (PRs) · apply (merge + approval, or Run workflow) · destroy (22:00 UTC)
-├── .pre-commit-config.yaml
-└── .tflint.hcl
+├── .tflint.hcl                 tflint rules (CI: terraform-lint)
+└── .trivyignore.yaml           accepted trivy config findings, each with its reason (risk register)
 ```
 
 **Root module (`live/NN_layer/`)**: answers *what* and *how much*. It contains `data` lookups, `locals`,
@@ -140,7 +140,7 @@ So secrets never pass through variables or tfvars.
 | Platform secrets (Grafana, Slack) | Vault KV → ESO | No |
 
 Safety nets: state bucket encrypted, versioned, public access blocked, `prevent_destroy`; `*.auto.tfvars` gitignored;
-pre-commit runs `gitleaks` and `trivy config`.
+CI (`terraform-lint`) runs `trivy config` on every PR: a finding not accepted in `.trivyignore.yaml` fails it.
 
 ## 5. Versions
 
@@ -167,5 +167,8 @@ Environments (dev/prod) are Kubernetes namespaces managed by Argo CD, not separa
 
 ```bash
 terraform fmt -recursive
-pre-commit run --all-files     # fmt, validate, tflint, trivy config, gitleaks, terraform-docs
+# The same checks as CI's terraform-lint (Docker; images pinned in that workflow)
+docker run --rm -v "$PWD:/repo" -w /repo --entrypoint sh ghcr.io/terraform-linters/tflint:v0.66.0 \
+  -c 'tflint --init --config /repo/.tflint.hcl && tflint --recursive --config /repo/.tflint.hcl'
+trivy config --exit-code 1 --ignorefile .trivyignore.yaml .
 ```
