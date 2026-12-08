@@ -140,5 +140,7 @@ resource "helm_release" "argocd_root" {
     module.loki_role,
     module.alertmanager_role,
     module.argo_rollouts_role,
+    module.kyverno_role,
+    aws_eks_pod_identity_association.kyverno_reports_controller,
   ]
 }
