@@ -218,8 +218,13 @@ data "aws_iam_policy_document" "ci_apply" {
   }
 }
 
-# ── App CI: push images to our ECR repositories, nothing else ──
+# ── App CI: push images to our ECR repositories and read their signatures back, nothing else ──
 # GetAuthorizationToken has no resource-level permissions (it only returns a registry login).
+# GetDownloadUrlForLayer: CI verifies its own cosign signature and SBOM attestation after signing
+# (ADR-0015). Each is stored as a small artifact whose content is a layer; without this action
+# cosign lists the signatures but cannot download them and reports "no signatures found"
+# (CloudTrail: AccessDenied, 2026-12-08). It also lets the role pull images from these
+# repositories: nothing secret, they hold only the images this same role pushed.
 data "aws_iam_policy_document" "app_ci_ecr_push" {
   statement {
     sid       = "EcrLogin"
@@ -236,6 +241,7 @@ data "aws_iam_policy_document" "app_ci_ecr_push" {
       "ecr:CompleteLayerUpload",
       "ecr:PutImage",
       "ecr:BatchGetImage",
+      "ecr:GetDownloadUrlForLayer",
       "ecr:DescribeImages",
     ]
     resources = [for m in module.ecr : m.arn]
